@@ -161,7 +161,7 @@ impl SyncFunctionResultStream {
         slf
     }
 
-    fn done(&mut self, ctx: &RuntimeContextManager) -> PyResult<FunctionResult> {
+    fn done(&mut self, py: Python<'_>, ctx: &RuntimeContextManager) -> PyResult<FunctionResult> {
         let Some(inner) = self.inner.take() else {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
                 "Stream already finished",
@@ -169,7 +169,7 @@ impl SyncFunctionResultStream {
         };
 
         let on_event = self.on_event.as_ref().map(|cb| {
-            let cb = Python::attach(|py| cb.clone_ref(py));
+            let cb = cb.clone_ref(py);
             move |event| {
                 let partial = FunctionResult::from(event);
                 let res = Python::attach(|py| cb.call1(py, (partial,))).map(|_| ());
@@ -180,7 +180,7 @@ impl SyncFunctionResultStream {
         });
 
         let on_tick_callback = self.on_tick.as_ref().map(|tick_cb| {
-            let tick_cb = Python::attach(|py| tick_cb.clone_ref(py));
+            let tick_cb = tick_cb.clone_ref(py);
             move || {
                 Python::attach(|py| {
                     // For now, we pass "Unknown" as the reason
@@ -194,16 +194,17 @@ impl SyncFunctionResultStream {
         let tb = self.tb.clone();
         let cb = self.cb.clone();
         let env_vars = self.env_vars.clone();
-        let ctx_mng = ctx_mng;
-        let mut inner = inner;
-        let (res, _) = inner.run_sync(
-            on_tick_callback,
-            on_event,
-            &ctx_mng,
-            tb.as_ref(),
-            cb.as_ref(),
-            env_vars,
-        );
+        let (res, _) = py.detach(move || {
+            let mut inner = inner;
+            inner.run_sync(
+                on_tick_callback,
+                on_event,
+                &ctx_mng,
+                tb.as_ref(),
+                cb.as_ref(),
+                env_vars,
+            )
+        });
         res.map(FunctionResult::from)
             .map_err(BamlError::from_anyhow)
     }

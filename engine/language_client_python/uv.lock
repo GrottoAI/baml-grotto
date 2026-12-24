@@ -3,6 +3,6 @@ revision = 5
 requires-python = ">=3.10"
 
 [[package]]
-name = "baml-py"
-version = "0.226.3"
+name = "baml-grotto"
+version = "0.226.3.post1"
 source = { editable = "." }

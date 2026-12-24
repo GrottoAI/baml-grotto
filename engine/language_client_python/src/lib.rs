@@ -29,9 +29,11 @@ fn invoke_runtime_cli(py: Python) -> PyResult<i32> {
 pub(crate) type PyObject = pyo3::Py<pyo3::PyAny>;
 
 pub(crate) fn ensure_shared_tokio_runtime() -> PyResult<()> {
-    let rt = baml_runtime::BamlRuntime::get_tokio_singleton_ref()
-        .map_err(errors::BamlError::from_anyhow)?;
-    let _ = pyo3_async_runtimes::tokio::init_with_runtime(rt);
+    if let Some(rt) = baml_runtime::BamlRuntime::get_tokio_singleton_ref_for_current_pid()
+        .map_err(errors::BamlError::from_anyhow)?
+    {
+        let _ = pyo3_async_runtimes::tokio::init_with_runtime(rt);
+    }
     Ok(())
 }
 

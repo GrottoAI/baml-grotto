@@ -11,6 +11,13 @@ Grotto's fork of [BoundaryML/baml0](https://github.com/BoundaryML/baml0) (`0.226
 5. **Single Tokio runtime & no idle Rayon pool:** Unifies `BamlRuntime` and `pyo3-async-runtimes` onto one shared Tokio runtime and removes the import-time Rayon validation pool.
 6. **Free-threaded Python (`cp314t`) support:** Upgraded to PyO3 `0.30` with `gil_used = false`, publishing both `abi3` (Python 3.10+) and `cp314t` wheels.
 
+## Supported wheels
+
+Prebuilt wheels (`cp310-abi3` for GIL Python 3.10+ and `cp314-cp314t` for free-threaded Python 3.14t; no sdist):
+- Linux `x86_64` (`manylinux_2_28`)
+- Linux `aarch64` (`manylinux_2_28`)
+- macOS `arm64`
+
 ## License
 
 Apache-2.0 (same as upstream `BoundaryML/baml0`).

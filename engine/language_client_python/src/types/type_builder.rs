@@ -1,5 +1,3 @@
-use std::ops::Deref;
-
 use baml_runtime::type_builder::{self, WithMeta};
 use baml_types::{ir_type::UnionConstructor, BamlValue};
 use pyo3::{
@@ -116,11 +114,9 @@ impl TypeBuilder {
     }
 
     pub fn map(&self, key: &FieldType, value: &FieldType) -> FieldType {
-        baml_types::TypeIR::map(
-            key.inner.lock().unwrap().clone(),
-            value.inner.lock().unwrap().clone(),
-        )
-        .into()
+        let key_ty = key.inner.lock().unwrap().clone();
+        let value_ty = value.inner.lock().unwrap().clone();
+        baml_types::TypeIR::map(key_ty, value_ty).into()
     }
 
     #[pyo3(signature = (*types))]
@@ -156,7 +152,12 @@ impl FieldType {
     }
 
     pub fn __eq__(&self, other: &FieldType) -> bool {
-        self.inner.lock().unwrap().deref() == other.inner.lock().unwrap().deref()
+        if std::sync::Arc::ptr_eq(&self.inner, &other.inner) {
+            return true;
+        }
+        let lhs = self.inner.lock().unwrap().clone();
+        let rhs = other.inner.lock().unwrap().clone();
+        lhs == rhs
     }
 }
 

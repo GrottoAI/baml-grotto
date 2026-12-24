@@ -22,6 +22,7 @@ mod native {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(super) struct ClientCacheKey {
+        pub(super) pid: u32,
         pub(super) enable_connection_pooling: bool,
         pub(super) connect_timeout_ms: Option<u64>,
         pub(super) danger_accept_invalid_certs: bool,
@@ -179,6 +180,7 @@ mod native {
             Ok("1")
         );
         let key = ClientCacheKey {
+            pid: std::process::id(),
             enable_connection_pooling: http_config.enable_connection_pooling,
             connect_timeout_ms: http_config.connect_timeout_ms.filter(|&ms| ms > 0),
             danger_accept_invalid_certs,
@@ -191,13 +193,28 @@ mod native {
             max_dns_addrs: max_dns_addrs(),
         };
 
-        if let Some(cached) = HTTP_CLIENT_CACHE.get(&key) {
-            return Ok(cached.value().clone());
+        // Pooled clients bind idle Hyper connection drivers to the Tokio runtime
+        // that opens them. Only share the process-global cache for pooled clients
+        // when running on BamlRuntime's singleton Tokio runtime (or outside any
+        // Tokio runtime, before entering it). External Tokio runtimes receive
+        // their own pooled client so idle drivers are never shared across executors.
+        let use_global_cache = !key.enable_connection_pooling
+            || crate::is_on_baml_tokio_singleton()
+            || tokio::runtime::Handle::try_current().is_err();
+
+        if use_global_cache {
+            if let Some(cached) = HTTP_CLIENT_CACHE.get(&key) {
+                return Ok(cached.value().clone());
+            }
         }
 
         let client = build_client_with_key(key)?;
-        if HTTP_CLIENT_CACHE.len() < MAX_CACHED_CLIENTS {
-            HTTP_CLIENT_CACHE.entry(key).or_insert_with(|| client.clone());
+        if use_global_cache && HTTP_CLIENT_CACHE.len() < MAX_CACHED_CLIENTS {
+            return Ok(HTTP_CLIENT_CACHE
+                .entry(key)
+                .or_insert_with(|| client)
+                .value()
+                .clone());
         }
         Ok(client)
     }
@@ -365,18 +382,22 @@ mod tests {
         assert_eq!(super::native::cap_addrs(dual, 3), vec![v6(1), v4(1), v6(2)]);
     }
 
-    #[tokio::test]
-    async fn create_http_client_reuses_pool_across_calls() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let connection_count = Arc::new(AtomicUsize::new(0));
-        let server_count = Arc::clone(&connection_count);
-        let server = tokio::spawn(async move {
-            loop {
-                let (socket, _) = listener.accept().await.unwrap();
-                server_count.fetch_add(1, Ordering::Relaxed);
-                tokio::spawn(serve_connection(socket));
-            }
+    #[test]
+    fn create_http_client_reuses_pool_on_baml_singleton_and_isolates_external_runtimes() {
+        let singleton = crate::BamlRuntime::get_tokio_singleton().unwrap();
+        let (address, connection_count, server) = crate::block_on_baml_tokio(&singleton, async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let connection_count = Arc::new(AtomicUsize::new(0));
+            let server_count = Arc::clone(&connection_count);
+            let server = tokio::spawn(async move {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    server_count.fetch_add(1, Ordering::Relaxed);
+                    tokio::spawn(serve_connection(socket));
+                }
+            });
+            (address, connection_count, server)
         });
 
         let cfg = internal_llm_client::HttpConfig {
@@ -385,8 +406,32 @@ mod tests {
             ..Default::default()
         };
 
-        for _ in 0..3 {
-            // Re-fetching via create_http_client should hit the cache and reuse the same pool.
+        // Repeated calls on BamlRuntime's Tokio singleton hit the cache and share 1 connection.
+        crate::block_on_baml_tokio(&singleton, async {
+            for _ in 0..3 {
+                let client = create_http_client(&cfg).unwrap();
+                let response = client
+                    .get(format!("http://{address}"))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.text().await.unwrap(), "ok");
+            }
+        });
+        assert_eq!(connection_count.load(Ordering::Relaxed), 1);
+
+        // Two separate current-thread runtimes must NOT share a pooled client (which would
+        // stall runtime B on a Hyper driver parked on runtime A).
+        let rt_a = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rt_b = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt_a.block_on(async {
             let client = create_http_client(&cfg).unwrap();
             let response = client
                 .get(format!("http://{address}"))
@@ -394,9 +439,23 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
-        }
+        });
+        // Keep rt_a alive (not dropped) while rt_b sends a request with the same HttpConfig.
+        rt_b.block_on(async {
+            let client = create_http_client(&cfg).unwrap();
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                client.get(format!("http://{address}")).send(),
+            )
+            .await
+            .expect("runtime B must not hang on runtime A's pooled connection")
+            .unwrap();
+            assert_eq!(response.text().await.unwrap(), "ok");
+        });
+        drop(rt_a);
+        drop(rt_b);
 
-        assert_eq!(connection_count.load(Ordering::Relaxed), 1);
+        assert_eq!(connection_count.load(Ordering::Relaxed), 3);
         server.abort();
     }
 
@@ -415,6 +474,7 @@ mod tests {
         });
 
         let client = super::native::build_client_with_key(super::native::ClientCacheKey {
+            pid: std::process::id(),
             enable_connection_pooling: true,
             connect_timeout_ms: Some(1_000),
             danger_accept_invalid_certs: false,

@@ -37,34 +37,42 @@ impl AbortController {
     }
 
     fn abort(&self) -> PyResult<()> {
-        self.aborted.store(true, Ordering::Relaxed);
+        self.aborted.store(true, Ordering::SeqCst);
         abort(self.id);
         Ok(())
     }
 
     #[getter]
     pub fn aborted(&self) -> bool {
-        self.aborted.load(Ordering::Relaxed)
+        self.aborted.load(Ordering::SeqCst)
     }
 }
 
 impl AbortController {
     pub fn create_tripwire(&self) -> Arc<baml_runtime::TripWire> {
-        if self.aborted.load(Ordering::Relaxed) {
+        if self.aborted.load(Ordering::SeqCst) {
             // Already aborted, return None to signal immediate cancellation
             return TripWire::new(None);
         }
 
         let token = CancellationToken::new();
         OPERATION_TRIGGERS.insert(self.id, token.clone());
+        // Re-check after registration with SeqCst ordering so a concurrent
+        // abort() on free-threaded Python can never race past registration.
+        if self.aborted.load(Ordering::SeqCst) {
+            abort(self.id);
+            token.cancel();
+            return TripWire::new(None);
+        }
+
         let id = self.id;
         if let Some(timeout) = &self.timeout {
             let timeout = *timeout;
             let aborted = self.aborted.clone();
             let _ = std::thread::spawn(move || {
                 std::thread::sleep(timeout);
+                aborted.store(true, Ordering::SeqCst);
                 abort(id);
-                aborted.store(true, Ordering::Relaxed);
             });
         }
 

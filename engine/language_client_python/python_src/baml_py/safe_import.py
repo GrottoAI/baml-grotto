@@ -33,8 +33,8 @@ class EnsureBamlPyImport:
 
     def _target_package_name(self) -> str:
         if __target_baml_py_version__ is None:
-            return "-U baml-py"
-        return f"baml-py=={__target_baml_py_version__}"
+            return "-U baml-grotto"
+        return f"baml-grotto=={__target_baml_py_version__}"
 
     def raise_if_incompatible_version(self, current_version: str):
         if not self._is_version_compatible(current_version, __baml_py_version__):

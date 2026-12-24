@@ -522,18 +522,21 @@ impl BamlAsyncInterpreterRuntime {
         cancel_tripwire: Arc<TripWire>,
         watch_handler: Option<SharedWatchHandler>,
     ) -> (anyhow::Result<FunctionResult>, FunctionCallId) {
-        self.async_runtime.block_on(self.call_function(
-            function_name,
-            params,
-            ctx,
-            tb,
-            cb,
-            collectors,
-            env_vars,
-            tags,
-            cancel_tripwire,
-            watch_handler,
-        ))
+        crate::block_on_baml_tokio(
+            &self.async_runtime,
+            self.call_function(
+                function_name,
+                params,
+                ctx,
+                tb,
+                cb,
+                collectors,
+                env_vars,
+                tags,
+                cancel_tripwire,
+                watch_handler,
+            ),
+        )
     }
 
     pub fn stream_function(

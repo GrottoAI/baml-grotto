@@ -134,7 +134,7 @@ async def test_connection_pooling() -> None:
                 out = await rt.call_function(
                     "Ping", {"items": ["a"]}, ctx, None, None, [], {}, None, None, None
                 )
-                assert out is not None
+                assert out.is_ok(), f"call_function failed: {out}"
             assert (
                 handler.accepted_connections == expected_conns
             ), f"pooling={pooling}: expected {expected_conns} connections, got {handler.accepted_connections}"
@@ -171,13 +171,16 @@ async def test_collector_start_call_race() -> None:
         t.start()
 
         async def one_call():
-            await rt.call_function(
-                "Ping", {"items": items}, ctx, None, None, [collector], {}, None, None, None
+            call_ctx = rt.create_context_manager()
+            out = await rt.call_function(
+                "Ping", {"items": items}, call_ctx, None, None, [collector], {}, None, None, None
             )
+            assert out.is_ok(), f"collector call failed: {out}"
 
         await asyncio.gather(*(one_call() for _ in range(10)))
         stop.set()
         t.join(timeout=5)
+        assert not t.is_alive(), "collector reader thread stalled"
         assert not errors, f"collector reader hit errors: {errors}"
         assert len(collector.logs) == 10, f"expected 10 logs, got {len(collector.logs)}"
         print(f"OK collector_race logs={len(collector.logs)}")
@@ -235,7 +238,7 @@ async def test_multithreaded_sync_calls() -> None:
                     out = rt.call_function_sync(
                         "Ping", {"items": [f"w{idx}"]}, ctx, None, None, [], {}, None, None, None
                     )
-                    assert out is not None
+                    assert out.is_ok(), f"sync call failed: {out}"
             except BaseException as exc:  # noqa: BLE001
                 errors.append(f"worker {idx}: {type(exc).__name__}: {exc}")
 
@@ -244,6 +247,7 @@ async def test_multithreaded_sync_calls() -> None:
             t.start()
         for t in threads:
             t.join(timeout=30)
+            assert not t.is_alive(), "multithreaded sync worker stalled"
         assert not errors, f"multithreaded sync errors: {errors}"
         print("OK multithreaded_sync 8x5=40 calls")
     finally:

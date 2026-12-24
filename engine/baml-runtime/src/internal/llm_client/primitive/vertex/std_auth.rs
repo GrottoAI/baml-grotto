@@ -80,7 +80,13 @@ impl VertexAuth {
                     .hash(&mut hasher);
                 format!("obj_hash:{}", hasher.finish())
             }
-            ResolvedGcpAuthStrategy::SystemDefault => "system_default".to_string(),
+            ResolvedGcpAuthStrategy::SystemDefault => {
+                if is_metadata_server_disabled() {
+                    "system_default:no_metadata".to_string()
+                } else {
+                    "system_default".to_string()
+                }
+            }
         }
     }
 

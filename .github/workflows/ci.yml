@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-tests:
+    name: Rust unit tests (baml-runtime)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Run baml-runtime lib tests
+        working-directory: engine
+        run: cargo test -p baml-runtime --lib --features skip-integ-tests
+
+  build-and-test-wheels:
+    name: Wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            runs_on: ubuntu-latest
+            manylinux: 2_28
+            os: linux
+          - name: linux-aarch64
+            target: aarch64-unknown-linux-gnu
+            runs_on: ubuntu-24.04-arm
+            manylinux: 2_28
+            os: linux
+          - name: macos-arm64
+            target: aarch64-apple-darwin
+            runs_on: macos-latest
+            manylinux: ""
+            os: macos
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Install Python interpreters (macOS)
+        if: matrix.os == 'macos'
+        run: |
+          uv python install 3.10 3.14 3.14t
+          echo "PY_ABI3=$(uv python find 3.10)" >> "$GITHUB_ENV"
+          echo "PY_314T=$(uv python find 3.14t)" >> "$GITHUB_ENV"
+
+      - name: Build abi3 wheel (Linux)
+        if: matrix.os == 'linux'
+        uses: PyO3/maturin-action@v1
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          working-directory: engine
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out language_client_python/dist --manifest-path language_client_python/Cargo.toml -i python3.10
+
+      - name: Build cp314t free-threaded wheel (Linux)
+        if: matrix.os == 'linux'
+        uses: PyO3/maturin-action@v1
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          working-directory: engine
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out language_client_python/dist --manifest-path language_client_python/Cargo.toml --no-default-features --features bedrock -i python3.14t
+
+      - name: Build abi3 and cp314t wheels (macOS)
+        if: matrix.os == 'macos'
+        working-directory: engine
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          uvx maturin build --release --out language_client_python/dist \
+            --manifest-path language_client_python/Cargo.toml \
+            -i "$PY_ABI3"
+          uvx maturin build --release --out language_client_python/dist \
+            --manifest-path language_client_python/Cargo.toml \
+            --no-default-features --features bedrock \
+            -i "$PY_314T"
+
+      - name: Smoke test abi3 wheel (Python 3.12 and 3.14)
+        run: |
+          set -euo pipefail
+          ls -la engine/language_client_python/dist/
+          for py in 3.12 3.14; do
+            uv venv --python "$py" ".venv-$py"
+            uv pip install --python ".venv-$py/bin/python" engine/language_client_python/dist/*abi3*.whl
+            TOKIO_WORKER_THREADS=2 ".venv-$py/bin/python" engine/language_client_python/tests/smoke_test.py
+          done
+
+      - name: Smoke test cp314t free-threaded wheel (Python 3.14t)
+        run: |
+          set -euo pipefail
+          uv python install 3.14t
+          uv venv --python 3.14t .venv-3.14t
+          uv pip install --python .venv-3.14t/bin/python engine/language_client_python/dist/*cp314t*.whl
+          EXPECT_FREE_THREADED=1 TOKIO_WORKER_THREADS=2 .venv-3.14t/bin/python engine/language_client_python/tests/smoke_test.py

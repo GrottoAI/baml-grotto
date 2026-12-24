@@ -80,7 +80,7 @@ impl FunctionResultStream {
     {
         let rt = self.tokio_runtime.clone();
         let fut = self.run(on_tick, on_event, ctx, tb, cb, env_vars);
-        rt.block_on(fut)
+        crate::block_on_baml_tokio(&rt, fut)
     }
 
     pub async fn run<F, G>(

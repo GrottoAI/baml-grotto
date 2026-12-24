@@ -255,6 +255,52 @@ async def test_multithreaded_sync_calls() -> None:
         server.server_close()
 
 
+async def test_abort_controller_and_flush() -> None:
+    server, handler, port = start_fake_server()
+    try:
+        rt = baml_py.BamlRuntime.from_files(
+            "baml_src", {"main.baml": make_baml_src(port, False)}, {}
+        )
+        # 1. Already-aborted controller cancels immediately without hitting HTTP.
+        ac = baml_py.AbortController()
+        ac.abort()
+        assert ac.aborted is True
+        out = rt.call_function_sync(
+            "Ping", {"items": ["a"]}, rt.create_context_manager(), None, None, [], {}, None, ac, None
+        )
+        assert not out.is_ok(), "expected already-aborted call to fail"
+        assert "cancel" in str(out).lower(), f"expected Cancelled result, got: {out}"
+        assert handler.accepted_connections == 0, (
+            f"already-aborted call should not open HTTP connections, got {handler.accepted_connections}"
+        )
+
+        # 2. One AbortController cancels multiple operations.
+        ac2 = baml_py.AbortController()
+        s1 = rt.stream_function_sync(
+            "Ping", {"items": ["a"]}, None, rt.create_context_manager(), None, None, [], {}, None, None, ac2
+        )
+        s2 = rt.stream_function_sync(
+            "Ping", {"items": ["b"]}, None, rt.create_context_manager(), None, None, [], {}, None, None, ac2
+        )
+        ac2.abort()
+        for idx, s in enumerate((s1, s2), 1):
+            res = s.done(rt.create_context_manager())
+            assert not res.is_ok(), f"expected stream {idx} to be cancelled"
+            assert "cancel" in str(res).lower(), f"stream {idx}: expected Cancelled, got: {res}"
+        assert handler.accepted_connections == 0, (
+            f"aborted streams should not open HTTP connections, got {handler.accepted_connections}"
+        )
+
+        # 3. flush() detaches GIL and completes promptly without deadlocking.
+        t0 = time.monotonic()
+        rt.flush()
+        assert time.monotonic() - t0 < 2.0, "rt.flush() took too long"
+        print("OK abort_controller_and_flush")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 async def main() -> None:
     t0 = time.monotonic()
     await test_version_and_cli()
@@ -262,6 +308,7 @@ async def main() -> None:
     await test_connection_pooling()
     await test_collector_start_call_race()
     await test_multithreaded_sync_calls()
+    await test_abort_controller_and_flush()
     await test_thread_count_single_tokio_no_rayon()
     print(f"ALL SMOKE TESTS PASSED in {time.monotonic() - t0:.2f}s")
 

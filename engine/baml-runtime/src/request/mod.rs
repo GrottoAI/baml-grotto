@@ -195,12 +195,12 @@ mod native {
 
         // Pooled clients bind idle Hyper connection drivers to the Tokio runtime
         // that opens them. Only share the process-global cache for pooled clients
-        // when running on BamlRuntime's singleton Tokio runtime (or outside any
-        // Tokio runtime, before entering it). External Tokio runtimes receive
-        // their own pooled client so idle drivers are never shared across executors.
-        let use_global_cache = !key.enable_connection_pooling
-            || crate::is_on_baml_tokio_singleton()
-            || tokio::runtime::Handle::try_current().is_err();
+        // when confirmed to be executing on BamlRuntime's singleton Tokio runtime.
+        // Callers on external Tokio runtimes or outside Tokio receive an uncached
+        // pooled client so idle drivers are never shared across executors.
+        // (Note: BamlRuntime.clients still caches resolved providers per runtime.)
+        let use_global_cache =
+            !key.enable_connection_pooling || crate::is_on_baml_tokio_singleton();
 
         if use_global_cache {
             if let Some(cached) = HTTP_CLIENT_CACHE.get(&key) {
@@ -452,10 +452,33 @@ mod tests {
             .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
         });
+
+        // Clients constructed *outside* any Tokio runtime must also stay isolated
+        // when executed on separate runtimes A and B.
+        let outside_a = create_http_client(&cfg).unwrap();
+        let outside_b = create_http_client(&cfg).unwrap();
+        rt_a.block_on(async {
+            let response = outside_a
+                .get(format!("http://{address}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.text().await.unwrap(), "ok");
+        });
+        rt_b.block_on(async {
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                outside_b.get(format!("http://{address}")).send(),
+            )
+            .await
+            .expect("outside-constructed client on runtime B must not hang on runtime A's pool")
+            .unwrap();
+            assert_eq!(response.text().await.unwrap(), "ok");
+        });
         drop(rt_a);
         drop(rt_b);
 
-        assert_eq!(connection_count.load(Ordering::Relaxed), 3);
+        assert_eq!(connection_count.load(Ordering::Relaxed), 5);
         server.abort();
     }
 

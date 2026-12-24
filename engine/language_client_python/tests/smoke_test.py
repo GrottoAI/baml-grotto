@@ -291,10 +291,16 @@ async def test_abort_controller_and_flush() -> None:
             f"aborted streams should not open HTTP connections, got {handler.accepted_connections}"
         )
 
-        # 3. flush() detaches GIL and completes promptly without deadlocking.
+        # 3. flush() detaches GIL, completes promptly, and does NOT abort idle controllers.
+        idle_ac = baml_py.AbortController()
         t0 = time.monotonic()
         rt.flush()
         assert time.monotonic() - t0 < 2.0, "rt.flush() took too long"
+        assert idle_ac.aborted is False, "flush() must not abort an idle AbortController"
+        ok_out = rt.call_function_sync(
+            "Ping", {"items": ["a"]}, rt.create_context_manager(), None, None, [], {}, None, idle_ac, None
+        )
+        assert ok_out.is_ok(), f"idle controller failed after flush(): {ok_out}"
         print("OK abort_controller_and_flush")
     finally:
         server.shutdown()

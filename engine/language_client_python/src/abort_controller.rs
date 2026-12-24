@@ -12,12 +12,12 @@ use once_cell::sync::Lazy;
 use pyo3::prelude::*;
 use tokio_util::sync::CancellationToken;
 
-// Track active controllers with their root cancellation tokens (for abort_all_active_operations)
+// Track active operations with their per-operation child cancellation tokens
+// (so flush() cancels in-flight operations without aborting idle controllers)
 static OPERATION_TRIGGERS: Lazy<DashMap<u32, CancellationToken>> = Lazy::new(DashMap::new);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 struct AbortControllerInner {
-    id: u32,
     token: CancellationToken,
     timeout: Option<Duration>,
     timeout_started: AtomicBool,
@@ -26,9 +26,8 @@ struct AbortControllerInner {
 impl Drop for AbortControllerInner {
     fn drop(&mut self) {
         // Preserve cancel-on-drop behavior: when the Python AbortController is GC'd,
-        // cancel any still-running operations bound to it and remove from the global map.
+        // cancel any still-running operations bound to it.
         self.token.cancel();
-        OPERATION_TRIGGERS.remove(&self.id);
     }
 }
 
@@ -43,13 +42,9 @@ impl AbortController {
     #[new]
     #[pyo3(signature = (timeout_ms=None))]
     fn new(timeout_ms: Option<u64>) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let token = CancellationToken::new();
-        OPERATION_TRIGGERS.insert(id, token.clone());
         Self {
             inner: Arc::new(AbortControllerInner {
-                id,
-                token,
+                token: CancellationToken::new(),
                 timeout: timeout_ms.map(Duration::from_millis),
                 timeout_started: AtomicBool::new(false),
             }),
@@ -58,7 +53,6 @@ impl AbortController {
 
     fn abort(&self) -> PyResult<()> {
         self.inner.token.cancel();
-        OPERATION_TRIGGERS.remove(&self.inner.id);
         Ok(())
     }
 
@@ -76,22 +70,27 @@ impl AbortController {
         // - Multiple operations sharing one AbortController each get a child token
         //   and are all cancelled when abort() is called.
         let child = self.inner.token.child_token();
+        let op_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        OPERATION_TRIGGERS.insert(op_id, child.clone());
 
         if let Some(timeout) = self.inner.timeout {
             if !self.inner.token.is_cancelled()
                 && !self.inner.timeout_started.swap(true, Ordering::AcqRel)
             {
                 let parent = self.inner.token.clone();
-                let id = self.inner.id;
                 let _ = std::thread::spawn(move || {
                     std::thread::sleep(timeout);
                     parent.cancel();
-                    OPERATION_TRIGGERS.remove(&id);
                 });
             }
         }
 
-        TripWire::new(Some(child))
+        TripWire::new_with_on_drop(
+            Some(child),
+            Box::new(move || {
+                OPERATION_TRIGGERS.remove(&op_id);
+            }),
+        )
     }
 }
 

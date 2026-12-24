@@ -35,8 +35,9 @@ class EnsureBamlPyImport:
         if __target_baml_py_version__ is None:
             return "-U baml-grotto"
         try:
-            major, minor, _ = __target_baml_py_version__.split(".", maxsplit=2)
-            return f'"baml-grotto>={__target_baml_py_version__},<{major}.{int(minor) + 1}"'
+            base_ver = __target_baml_py_version__.split("+", 1)[0]
+            major, minor, _ = base_ver.split(".", maxsplit=2)
+            return f'"baml-grotto>={base_ver},<{major}.{int(minor) + 1}"'
         except ValueError:
             return f"baml-grotto=={__target_baml_py_version__}"
 

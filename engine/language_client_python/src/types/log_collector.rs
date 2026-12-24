@@ -1,3 +1,4 @@
+use crate::PyObject;
 use std::{
     str::FromStr,
     sync::{Arc, Mutex},

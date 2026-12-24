@@ -1,7 +1,8 @@
+use crate::PyObject;
 use pyo3::{
     prelude::{pymethods, Py},
     types::{PyDict, PyDictMethods},
-    PyObject, PyResult, Python,
+    PyResult, Python,
 };
 
 use super::request::HTTPBody;

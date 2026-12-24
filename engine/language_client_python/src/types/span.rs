@@ -1,3 +1,4 @@
+use crate::PyObject;
 use std::collections::HashMap;
 
 use baml_runtime::runtime_interface::ExperimentalTracingInterface;
@@ -5,7 +6,7 @@ use baml_types::BamlValue;
 use pyo3::{
     prelude::{pymethods, PyResult},
     types::{PyAnyMethods, PyTypeMethods},
-    IntoPyObjectExt, PyObject, Python,
+    IntoPyObjectExt, Python,
 };
 
 use super::runtime_ctx_manager::RuntimeContextManager;

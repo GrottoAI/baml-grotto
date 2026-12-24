@@ -476,10 +476,18 @@ impl Drop for TripWire {
 
 impl BamlRuntime {
     #[cfg(not(target_arch = "wasm32"))]
-    fn get_tokio_singleton() -> Result<Arc<tokio::runtime::Runtime>> {
+    pub fn get_tokio_singleton() -> Result<Arc<tokio::runtime::Runtime>> {
         match TOKIO_SINGLETON.get_or_init(|| tokio::runtime::Runtime::new().map(Arc::new)) {
             Ok(t) => Ok(t.clone()),
             Err(e) => Err(e.into()),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn get_tokio_singleton_ref() -> Result<&'static tokio::runtime::Runtime> {
+        match TOKIO_SINGLETON.get_or_init(|| tokio::runtime::Runtime::new().map(Arc::new)) {
+            Ok(t) => Ok(t.as_ref()),
+            Err(e) => Err(anyhow::anyhow!("Failed to initialize Tokio runtime: {e}")),
         }
     }
 

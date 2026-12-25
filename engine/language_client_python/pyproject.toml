@@ -1,7 +1,7 @@
 # Modified by GrottoAI for baml-grotto (2026-12)
 [project]
 name = "baml-grotto"
-version = "0.226.3.post1"
+version = "0.226.3.post2"
 description = "Grotto fork of BAML v0 — Python runtime for baml_client"
 readme = "README.md"
 requires-python = ">=3.10"

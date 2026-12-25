@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pathlib
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -99,7 +101,7 @@ function Ping(items: string[]) -> string {{
 
 async def test_version_and_cli() -> None:
     version = get_version()
-    assert version == "0.226.3+grotto.1", f"unexpected version: {version}"
+    assert version == "0.226.3+grotto.2", f"unexpected version: {version}"
     with EnsureBamlPyImport("0.226.3") as e:
         e.raise_if_incompatible_version("0.226.3")
 
@@ -111,6 +113,42 @@ async def test_version_and_cli() -> None:
     )
     assert res.returncode == 0, f"baml-cli --version failed: {res.stdout} {res.stderr}"
     print(f"OK version={version} cli={res.stdout.strip() or res.stderr.strip()}")
+
+
+async def test_generated_clients_match_the_upstream_version() -> None:
+    """Projects also generate with the npm package @boundaryml/baml 0.226.3, and compare the output."""
+    generators = "".join(
+        f"""
+generator {name} {{
+  output_type "{output_type}"
+  output_dir "../{name}"
+  version "0.226.3"
+}}
+"""
+        for name, output_type in (("py", "python/pydantic"), ("ts", "typescript"))
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        root = pathlib.Path(directory)
+        (root / "baml_src").mkdir()
+        (root / "baml_src" / "main.baml").write_text(make_baml_src(1, False) + generators)
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, baml_py; sys.argv=['baml-cli','generate','--from',sys.argv[1]]; sys.exit(baml_py.invoke_runtime_cli())",
+                str(root / "baml_src"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, f"baml-cli generate failed: {res.stdout} {res.stderr}"
+        init = (root / "py" / "baml_client" / "__init__.py").read_text()
+        index = (root / "ts" / "baml_client" / "index.ts").read_text()
+    assert '__version__ = "0.226.3"\n' in init, init[:600]
+    assert 'export const version = "0.226.3";' in index, index[:1500]
+    assert "grotto" not in init + index
+    print("OK generated_clients_match_the_upstream_version")
 
 
 async def test_gil_status() -> None:
@@ -310,6 +348,7 @@ async def test_abort_controller_and_flush() -> None:
 async def main() -> None:
     t0 = time.monotonic()
     await test_version_and_cli()
+    await test_generated_clients_match_the_upstream_version()
     await test_gil_status()
     await test_connection_pooling()
     await test_collector_start_call_race()

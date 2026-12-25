@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use askama::Template;
 use baml_types::GeneratorDefaultClientMode;
 
@@ -148,7 +149,15 @@ pub fn render_init(
     client_mode: &GeneratorDefaultClientMode,
 ) -> Result<String, askama::Error> {
     Init {
-        version: env!("CARGO_PKG_VERSION"),
+        // Without the "+grotto.N" build metadata: the generated client must match the one that
+        // the upstream package with the same version generates.
+        version: concat!(
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_MINOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_PATCH")
+        ),
         default_client_mode: client_mode.clone(),
     }
     .render()

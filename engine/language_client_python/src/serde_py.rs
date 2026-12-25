@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 //! Minimal, self-contained conversions between `serde_json::Value` and Python
 //! objects, replacing the external `pythonize`/`depythonize` helpers.
 //!

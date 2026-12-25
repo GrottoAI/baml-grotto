@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},

@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 mod abort_controller;
 mod errors;
 mod parse_py_type;

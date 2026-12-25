@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 #![deny(rust_2018_idioms, unsafe_code)]
 #![allow(clippy::derive_partial_eq_without_eq)]
 

@@ -122,3 +122,11 @@ jobs:
           uv venv --python 3.14t .venv-3.14t
           uv pip install --python .venv-3.14t/bin/python engine/language_client_python/dist/*cp314t*.whl pydantic
           EXPECT_FREE_THREADED=1 TOKIO_WORKER_THREADS=2 .venv-3.14t/bin/python engine/language_client_python/tests/smoke_test.py
+
+      - name: Upload built wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-wheels-${{ matrix.name }}
+          path: engine/language_client_python/dist/*.whl
+          retention-days: 7
+          if-no-files-found: error

@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use baml_runtime::type_builder::{self, WithMeta};
 use baml_types::{ir_type::UnionConstructor, BamlValue};
 use pyo3::{

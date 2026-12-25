@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 //! Implementation of the new asynchronous runtime.
 //!
 //! The VM is completely standalone and doesn't care about futures, it just

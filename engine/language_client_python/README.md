@@ -1,6 +1,8 @@
 # baml-grotto
 
-Grotto's fork of [BoundaryML/baml0](https://github.com/BoundaryML/baml0) (`0.226.3`), providing a drop-in `baml_py` Python runtime and `baml-cli` with production hardening fixes and free-threaded Python (`3.14t`) wheel support.
+Unofficial, independent fork of [BoundaryML/baml0](https://github.com/BoundaryML/baml0) (`0.226.3`), maintained by Grotto for internal production use. It provides a drop-in `baml_py` Python runtime and `baml-cli` with production hardening fixes and free-threaded Python (`3.14t`) wheel support.
+
+> **Note:** Not affiliated with or endorsed by BoundaryML. This repository is **closed to external contributions** (no external issues or pull requests). External users should use upstream [BoundaryML/baml](https://github.com/BoundaryML/baml) / `baml-py`.
 
 ## Included fixes over `baml-py==0.226.3`
 

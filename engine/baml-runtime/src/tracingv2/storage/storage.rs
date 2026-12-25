@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 //! A full implementation of a manually reference-counted trace storage system,
 //! including a global tracer, FunctionLog, Collector, and all related data types.
 //!

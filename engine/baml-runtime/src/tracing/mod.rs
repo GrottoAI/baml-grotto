@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 pub mod api_wrapper;
 
 use std::{

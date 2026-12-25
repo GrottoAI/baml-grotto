@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 // Shared AWS SDK transport for Bedrock and playground credential discovery.
 #[cfg(feature = "bedrock")]
 pub mod aws;

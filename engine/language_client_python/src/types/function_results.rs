@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use crate::PyObject;
 use baml_types::{ir_type::TypeGeneric, BamlValueWithMeta, ResponseCheck};
 use jsonish::{ResponseBamlValue, ResponseValueMeta};

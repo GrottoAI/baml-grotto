@@ -1,5 +1,8 @@
+> [!IMPORTANT]
+> **`GrottoAI/baml-grotto`** is an unofficial, independent fork of [BoundaryML/baml0](https://github.com/BoundaryML/baml0) (`0.226.3`), maintained by Grotto for internal production use and published to PyPI as `baml-grotto` (providing the `baml_py` module). It is **not affiliated with or endorsed by BoundaryML**, and is **closed to external contributions** (no external issues or pull requests). See [engine/language_client_python/README.md](./engine/language_client_python/README.md) for the list of changes over `0.226.3`. Licensed under [Apache-2.0](./LICENSE).
+
 > [!NOTE]
-> This repository is the archive for BAML v0 (active development lives at [BoundaryML/baml](https://github.com/BoundaryML/baml)); BAML team members should read [RELEASING.md](./RELEASING.md) for next steps on BAML v0.
+> Upstream BAML v0 archive lives at [BoundaryML/baml0](https://github.com/BoundaryML/baml0) and active BAML development lives at [BoundaryML/baml](https://github.com/BoundaryML/baml).
 
 <div align="center">
 <a href="https://boundaryml.com?utm_source=github" target="_blank" rel="noopener noreferrer">

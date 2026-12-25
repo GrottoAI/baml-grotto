@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 //! Implementation of the async runtime using THIR interpreter.
 //!
 //! Unlike the VM-based runtime which requires an embedder loop for future scheduling,

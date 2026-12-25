@@ -1,3 +1,4 @@
+# Modified by GrottoAI for baml-grotto (2026-12)
 [package]
 name = "baml-python-ffi"
 edition = "2021"

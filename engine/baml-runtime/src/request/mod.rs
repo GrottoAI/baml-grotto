@@ -394,7 +394,7 @@ mod tests {
             let server = tokio::spawn(async move {
                 loop {
                     let (socket, _) = listener.accept().await.unwrap();
-                    server_count.fetch_add(1, Ordering::Relaxed);
+                    server_count.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(serve_connection(socket));
                 }
             });
@@ -407,9 +407,15 @@ mod tests {
             ..Default::default()
         };
 
-        // Repeated calls on BamlRuntime's Tokio singleton hit the cache and share 1 connection.
+        // Repeated calls on BamlRuntime's Tokio singleton hit the cache and reuse pooled
+        // connections across separate `create_http_client` calls. Hyper returns idle HTTP/1
+        // sockets on a background task, so an individual request can race pool reinsertion
+        // on a busy multi-threaded runtime; verify observable reuse within a bounded loop
+        // instead of requiring every request to hit the first socket.
+        let mut singleton_reused = false;
         crate::block_on_baml_tokio(&singleton, async {
-            for _ in 0..3 {
+            for attempt in 0..32 {
+                let before = connection_count.load(Ordering::SeqCst);
                 let client = create_http_client(&cfg).unwrap();
                 let response = client
                     .get(format!("http://{address}"))
@@ -417,12 +423,22 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(response.text().await.unwrap(), "ok");
-                // Give hyper's background connection task on the multi-threaded runtime
-                // a moment to return the idle keep-alive socket to the pool.
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let after = connection_count.load(Ordering::SeqCst);
+                if before > 0 && after == before {
+                    singleton_reused = true;
+                    break;
+                }
+                if attempt < 16 {
+                    tokio::task::yield_now().await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
             }
         });
-        assert_eq!(connection_count.load(Ordering::Relaxed), 1);
+        assert!(
+            singleton_reused,
+            "repeated create_http_client() calls on BamlRuntime's singleton must reuse a pooled connection"
+        );
 
         // Two separate current-thread runtimes must NOT share a pooled client (which would
         // stall runtime B on a Hyper driver parked on runtime A).
@@ -435,6 +451,7 @@ mod tests {
             .build()
             .unwrap();
 
+        let before_rt_a = connection_count.load(Ordering::SeqCst);
         rt_a.block_on(async {
             let client = create_http_client(&cfg).unwrap();
             let response = client
@@ -444,7 +461,10 @@ mod tests {
                 .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
         });
+        assert!(connection_count.load(Ordering::SeqCst) > before_rt_a);
+
         // Keep rt_a alive (not dropped) while rt_b sends a request with the same HttpConfig.
+        let before_rt_b = connection_count.load(Ordering::SeqCst);
         rt_b.block_on(async {
             let client = create_http_client(&cfg).unwrap();
             let response = tokio::time::timeout(
@@ -456,11 +476,13 @@ mod tests {
             .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
         });
+        assert!(connection_count.load(Ordering::SeqCst) > before_rt_b);
 
         // Clients constructed *outside* any Tokio runtime must also stay isolated
         // when executed on separate runtimes A and B.
         let outside_a = create_http_client(&cfg).unwrap();
         let outside_b = create_http_client(&cfg).unwrap();
+        let before_outside_a = connection_count.load(Ordering::SeqCst);
         rt_a.block_on(async {
             let response = outside_a
                 .get(format!("http://{address}"))
@@ -469,6 +491,9 @@ mod tests {
                 .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
         });
+        assert!(connection_count.load(Ordering::SeqCst) > before_outside_a);
+
+        let before_outside_b = connection_count.load(Ordering::SeqCst);
         rt_b.block_on(async {
             let response = tokio::time::timeout(
                 std::time::Duration::from_secs(2),
@@ -479,10 +504,10 @@ mod tests {
             .unwrap();
             assert_eq!(response.text().await.unwrap(), "ok");
         });
+        assert!(connection_count.load(Ordering::SeqCst) > before_outside_b);
         drop(rt_a);
         drop(rt_b);
 
-        assert_eq!(connection_count.load(Ordering::Relaxed), 5);
         server.abort();
     }
 

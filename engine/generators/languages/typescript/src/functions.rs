@@ -127,7 +127,15 @@ pub fn render_index(
     default_client_mode: &GeneratorDefaultClientMode,
 ) -> Result<String, askama::Error> {
     Index {
-        version: env!("CARGO_PKG_VERSION"),
+        // Without the "+grotto.N" build metadata: the generated client must match the one that
+        // the upstream package with the same version generates.
+        version: concat!(
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_MINOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_PATCH")
+        ),
         default_client_mode: default_client_mode.clone(),
     }
     .render()

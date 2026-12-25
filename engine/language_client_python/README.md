@@ -12,6 +12,7 @@ Unofficial, independent fork of [BoundaryML/baml0](https://github.com/BoundaryML
 4. **`BamlTracer::start_call` race & global mutex poisoning fix (`BoundaryML/baml#3424`):** Stores `FunctionStart` before exposing call IDs to collectors and drops the `BAML_TRACER` mutex guard before panicking on missing logs.
 5. **Single Tokio runtime & no idle Rayon pool:** Unifies `BamlRuntime` and `pyo3-async-runtimes` onto one shared Tokio runtime and removes the import-time Rayon validation pool.
 6. **Free-threaded Python (`cp314t`) support:** Upgraded to PyO3 `0.30` with `gil_used = false`, publishing both `abi3` (Python 3.10+) and `cp314t` wheels.
+7. **Generated clients match upstream:** `baml-cli generate` writes `0.226.3` into Python and TypeScript clients, the same as `baml-py` and `@boundaryml/baml`. `baml_py.get_version()` still returns the fork version (`0.226.3+grotto.N`). Clients generated with `0.226.3.post1` contain `0.226.3+grotto.1`: generate them again once.
 
 ## Supported wheels
 

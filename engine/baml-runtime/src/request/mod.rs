@@ -417,6 +417,9 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(response.text().await.unwrap(), "ok");
+                // Give hyper's background connection task on the multi-threaded runtime
+                // a moment to return the idle keep-alive socket to the pool.
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
         });
         assert_eq!(connection_count.load(Ordering::Relaxed), 1);

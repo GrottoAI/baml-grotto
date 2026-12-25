@@ -1,3 +1,5 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
+use crate::PyObject;
 use std::{
     str::FromStr,
     sync::{Arc, Mutex},

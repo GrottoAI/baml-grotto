@@ -1,0 +1,187 @@
+name: Release Python (baml-grotto)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_pypi:
+        description: "Publish built wheels to PyPI (requires pypi environment Trusted Publisher)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  rust-tests:
+    name: Rust unit tests (baml-runtime)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Run baml-runtime lib tests
+        working-directory: engine
+        run: cargo test -p baml-runtime --lib --features skip-integ-tests
+
+  build-wheels:
+    name: Build (${{ matrix.name }})
+    needs: [rust-tests]
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            runs_on: ubuntu-latest
+            manylinux: 2_28
+            os: linux
+          - name: linux-aarch64
+            target: aarch64-unknown-linux-gnu
+            runs_on: ubuntu-24.04-arm
+            manylinux: 2_28
+            os: linux
+          - name: macos-arm64
+            target: aarch64-apple-darwin
+            runs_on: macos-latest
+            manylinux: ""
+            os: macos
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Verify tag matches pyproject.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('engine/language_client_python/pyproject.toml','rb'))['project']['version'])")
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Tag version ($TAG_VER) != pyproject.toml version ($PKG_VER)"
+            exit 1
+          fi
+
+      - name: Install Python interpreters (macOS)
+        if: matrix.os == 'macos'
+        run: |
+          uv python install 3.10 3.14 3.14t
+          echo "PY_ABI3=$(uv python find 3.10)" >> "$GITHUB_ENV"
+          echo "PY_314T=$(uv python find 3.14t)" >> "$GITHUB_ENV"
+
+      - name: Build abi3 wheel (Linux)
+        if: matrix.os == 'linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          working-directory: engine
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out language_client_python/dist --manifest-path language_client_python/Cargo.toml -i python3.10
+
+      - name: Build cp314t free-threaded wheel (Linux)
+        if: matrix.os == 'linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          working-directory: engine
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out language_client_python/dist --manifest-path language_client_python/Cargo.toml --no-default-features --features bedrock -i python3.14t
+
+      - name: Build abi3 and cp314t wheels (macOS)
+        if: matrix.os == 'macos'
+        working-directory: engine
+        run: |
+          uvx maturin build --release --out language_client_python/dist \
+            --manifest-path language_client_python/Cargo.toml \
+            -i "$PY_ABI3"
+          uvx maturin build --release --out language_client_python/dist \
+            --manifest-path language_client_python/Cargo.toml \
+            --no-default-features --features bedrock \
+            -i "$PY_314T"
+
+      - name: Smoke test wheels
+        run: |
+          set -euo pipefail
+          ls -la engine/language_client_python/dist/
+          uv venv --python 3.14 .venv-3.14
+          uv pip install --python .venv-3.14/bin/python engine/language_client_python/dist/*abi3*.whl pydantic
+          TOKIO_WORKER_THREADS=2 .venv-3.14/bin/python engine/language_client_python/tests/smoke_test.py
+
+          uv python install 3.14t
+          uv venv --python 3.14t .venv-3.14t
+          uv pip install --python .venv-3.14t/bin/python engine/language_client_python/dist/*cp314t*.whl pydantic
+          EXPECT_FREE_THREADED=1 TOKIO_WORKER_THREADS=2 .venv-3.14t/bin/python engine/language_client_python/tests/smoke_test.py
+
+      - name: Upload wheel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.name }}
+          path: engine/language_client_python/dist/*.whl
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [build-wheels]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_pypi == true)
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/baml-grotto
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - name: Download all wheels
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify wheel count
+        run: |
+          set -euo pipefail
+          ls -la dist/
+          count=$(ls dist/*.whl | wc -l)
+          if [ "$count" -ne 6 ]; then
+            echo "Expected 6 wheels (3 platforms x abi3 + cp314t), got $count"
+            exit 1
+          fi
+
+      - name: Publish to PyPI via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+
+      - name: Attach wheels to GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.whl \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "baml-grotto $GITHUB_REF_NAME" \
+              --generate-notes
+          fi

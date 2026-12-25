@@ -1,10 +1,12 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
+use crate::PyObject;
 use std::str::FromStr;
 
 use baml_runtime::client_registry;
 use client_registry::ClientProvider;
 use pyo3::{
     prelude::{pymethods, PyResult},
-    IntoPyObjectExt, PyObject, Python,
+    IntoPyObjectExt, Python,
 };
 
 use crate::{errors::BamlInvalidArgumentError, parse_py_type::parse_py_type};

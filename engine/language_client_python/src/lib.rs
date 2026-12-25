@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 mod abort_controller;
 mod errors;
 mod parse_py_type;
@@ -24,6 +25,35 @@ fn invoke_runtime_cli(py: Python) -> PyResult<i32> {
         Ok(exit_code) => Ok(exit_code.into()),
         Err(e) => Err(errors::BamlError::from_anyhow(e)),
     }
+}
+
+pub(crate) type PyObject = pyo3::Py<pyo3::PyAny>;
+
+static PYO3_TOKIO_INIT_PID: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn ensure_shared_tokio_runtime() -> PyResult<()> {
+    let pid = std::process::id();
+    let init_pid = PYO3_TOKIO_INIT_PID.load(std::sync::atomic::Ordering::Acquire);
+    if init_pid != 0 && init_pid != pid {
+        return Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "baml_py async runtime cannot be used after os.fork() once an async call has run in the parent process; use multiprocessing 'spawn' or make the first async call after fork",
+        ));
+    }
+    if init_pid == 0 {
+        if let Some(rt) = baml_runtime::BamlRuntime::get_tokio_singleton_ref_for_current_pid()
+            .map_err(errors::BamlError::from_anyhow)?
+        {
+            let _ = pyo3_async_runtimes::tokio::init_with_runtime(rt);
+        }
+        let _ = PYO3_TOKIO_INIT_PID.compare_exchange(
+            0,
+            pid,
+            std::sync::atomic::Ordering::Release,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    Ok(())
 }
 
 pub(crate) const MODULE_NAME: &str = "baml_py.baml_py";

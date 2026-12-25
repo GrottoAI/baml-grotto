@@ -1,10 +1,8 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 #![deny(rust_2018_idioms, unsafe_code)]
 #![allow(clippy::derive_partial_eq_without_eq)]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::path::{Path, PathBuf};
 
 use enumflags2::BitFlags;
 use internal_baml_ast::ast::{Identifier, WithName};
@@ -14,7 +12,6 @@ use internal_baml_diagnostics::{DatamodelError, Diagnostics, SourceFile, Span};
 use internal_baml_parser_database::TypeWalker;
 pub use internal_baml_parser_database::{self};
 use ir::repr::WithRepr;
-use rayon::prelude::*;
 
 mod common;
 pub mod configuration;
@@ -52,23 +49,16 @@ pub fn validate(
     let mut diagnostics = Diagnostics::new(root_path.to_path_buf());
     let mut db = internal_baml_parser_database::ParserDatabase::new();
 
-    {
-        let diagnostics = Mutex::new(&mut diagnostics);
-        let db = Mutex::new(&mut db);
-        files
-            .par_iter()
-            .for_each(|file| match internal_baml_ast::parse(root_path, file) {
-                Ok((ast, err)) => {
-                    let mut diagnostics = diagnostics.lock().unwrap();
-                    let mut db = db.lock().unwrap();
-                    diagnostics.push(err);
-                    db.add_ast(ast);
-                }
-                Err(err) => {
-                    let mut diagnostics = diagnostics.lock().unwrap();
-                    diagnostics.push(err);
-                }
-            });
+    for file in &files {
+        match internal_baml_ast::parse(root_path, file) {
+            Ok((ast, err)) => {
+                diagnostics.push(err);
+                db.add_ast(ast);
+            }
+            Err(err) => {
+                diagnostics.push(err);
+            }
+        }
     }
 
     if let Err(d) = db.validate(&mut diagnostics) {

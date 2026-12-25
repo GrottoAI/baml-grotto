@@ -1,3 +1,4 @@
+# Modified by GrottoAI for baml-grotto (2026-12)
 [workspace]
 resolver = "2"
 members = [
@@ -190,7 +191,7 @@ tsify = { version = "0.5.6", features = ["js"] }
 
 
 [workspace.package]
-version = "0.226.3"
+version = "0.226.3+grotto.1"
 authors = ["Boundary <contact@boundaryml.com>"]
 
 description = "BAML Toolchain"

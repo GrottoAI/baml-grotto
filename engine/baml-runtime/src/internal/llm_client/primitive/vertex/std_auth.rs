@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use std::{
     collections::HashMap,
     future::Future,
@@ -9,6 +10,39 @@ use anyhow::{Context, Result};
 use gcp_auth::{Error, Token, TokenProvider};
 use internal_llm_client::vertex::ResolvedGcpAuthStrategy;
 use once_cell::sync::Lazy;
+
+const DEFAULT_METADATA_TIMEOUT_MS: u64 = 2_000;
+
+fn is_metadata_server_disabled() -> bool {
+    matches!(
+        std::env::var("BAML_GCP_DISABLE_METADATA_SERVER")
+            .ok()
+            .as_deref()
+            .map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+fn metadata_timeout_ms() -> u64 {
+    std::env::var("BAML_GCP_METADATA_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_METADATA_TIMEOUT_MS)
+}
+
+async fn probe_with_timeout<T, E, F>(timeout_ms: u64, fut: F) -> Result<T>
+where
+    E: Into<anyhow::Error>,
+    F: Future<Output = std::result::Result<T, E>>,
+{
+    if timeout_ms == 0 {
+        return fut.await.map_err(Into::into);
+    }
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), fut).await {
+        Ok(res) => res.map_err(Into::into),
+        Err(_) => anyhow::bail!("Timed out probing GCE metadata server after {timeout_ms}ms"),
+    }
+}
 
 // Global cache for auth instances
 static AUTH_CACHE: Lazy<RwLock<HashMap<String, Arc<VertexAuth>>>> =
@@ -47,7 +81,13 @@ impl VertexAuth {
                     .hash(&mut hasher);
                 format!("obj_hash:{}", hasher.finish())
             }
-            ResolvedGcpAuthStrategy::SystemDefault => "system_default".to_string(),
+            ResolvedGcpAuthStrategy::SystemDefault => {
+                if is_metadata_server_disabled() {
+                    "system_default:no_metadata".to_string()
+                } else {
+                    "system_default".to_string()
+                }
+            }
         }
     }
 
@@ -126,16 +166,29 @@ impl VertexAuth {
                         ));
                     }
                 }
-                match gcp_auth::MetadataServiceAccount::new().await {
-                    Ok(authz_user) => {
-                        log::debug!("Successful auth using MetadataServiceAccount strategy");
-                        return Ok(VertexAuth::MetadataServiceAccount(authz_user));
-                    }
-                    Err(e) => {
-                        errors.push(
-                            anyhow::Error::from(e)
-                                .context("Failed to auth using MetadataServiceAccount strategy"),
-                        );
+                if is_metadata_server_disabled() {
+                    log::debug!(
+                        "Skipping MetadataServiceAccount (BAML_GCP_DISABLE_METADATA_SERVER is set)"
+                    );
+                    errors.push(anyhow::anyhow!(
+                        "Skipped MetadataServiceAccount because BAML_GCP_DISABLE_METADATA_SERVER is set"
+                    ));
+                } else {
+                    match probe_with_timeout(
+                        metadata_timeout_ms(),
+                        gcp_auth::MetadataServiceAccount::new(),
+                    )
+                    .await
+                    {
+                        Ok(authz_user) => {
+                            log::debug!("Successful auth using MetadataServiceAccount strategy");
+                            return Ok(VertexAuth::MetadataServiceAccount(authz_user));
+                        }
+                        Err(e) => {
+                            errors.push(
+                                e.context("Failed to auth using MetadataServiceAccount strategy"),
+                            );
+                        }
                     }
                 }
                 match gcp_auth::GCloudAuthorizedUser::new().await {
@@ -204,5 +257,35 @@ impl TokenProvider for VertexAuth {
         'life0: 'async_trait,
     {
         Box::pin(self.project_id_impl())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn probe_with_timeout_aborts_stalled_metadata_request() {
+        let start = std::time::Instant::now();
+        let err = probe_with_timeout::<(), anyhow::Error, _>(50, std::future::pending())
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("Timed out probing GCE metadata server"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "timeout took too long: {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_with_timeout_returns_ready_value() {
+        let val = probe_with_timeout::<usize, anyhow::Error, _>(50, async { Ok(42) })
+            .await
+            .unwrap();
+        assert_eq!(val, 42);
     }
 }

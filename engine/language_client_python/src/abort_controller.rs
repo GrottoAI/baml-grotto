@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -12,16 +13,29 @@ use once_cell::sync::Lazy;
 use pyo3::prelude::*;
 use tokio_util::sync::CancellationToken;
 
-// Track active operations with their cancellation tokens
+// Track active operations with their per-operation child cancellation tokens
+// (so flush() cancels in-flight operations without aborting idle controllers)
 static OPERATION_TRIGGERS: Lazy<DashMap<u32, CancellationToken>> = Lazy::new(DashMap::new);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+struct AbortControllerInner {
+    token: CancellationToken,
+    timeout: Option<Duration>,
+    timeout_started: AtomicBool,
+}
+
+impl Drop for AbortControllerInner {
+    fn drop(&mut self) {
+        // Preserve cancel-on-drop behavior: when the Python AbortController is GC'd,
+        // cancel any still-running operations bound to it.
+        self.token.cancel();
+    }
+}
 
 #[pyclass(module = "baml_py.baml_py")]
 #[derive(Clone)]
 pub struct AbortController {
-    id: u32,
-    aborted: Arc<AtomicBool>,
-    timeout: Option<Duration>,
+    inner: Arc<AbortControllerInner>,
 }
 
 #[pymethods]
@@ -30,67 +44,54 @@ impl AbortController {
     #[pyo3(signature = (timeout_ms=None))]
     fn new(timeout_ms: Option<u64>) -> Self {
         Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            aborted: Arc::new(AtomicBool::new(false)),
-            timeout: timeout_ms.map(Duration::from_millis),
+            inner: Arc::new(AbortControllerInner {
+                token: CancellationToken::new(),
+                timeout: timeout_ms.map(Duration::from_millis),
+                timeout_started: AtomicBool::new(false),
+            }),
         }
     }
 
     fn abort(&self) -> PyResult<()> {
-        self.aborted.store(true, Ordering::Relaxed);
-        abort(self.id);
+        self.inner.token.cancel();
         Ok(())
     }
 
     #[getter]
     pub fn aborted(&self) -> bool {
-        self.aborted.load(Ordering::Relaxed)
+        self.inner.token.is_cancelled()
     }
 }
 
 impl AbortController {
     pub fn create_tripwire(&self) -> Arc<baml_runtime::TripWire> {
-        if self.aborted.load(Ordering::Relaxed) {
-            // Already aborted, return None to signal immediate cancellation
-            return TripWire::new(None);
-        }
+        // child_token() is atomic with parent cancel():
+        // - If already cancelled (or cancelled concurrently), child_token is cancelled
+        //   and TripWire::new(Some(child)) cancels the operation immediately.
+        // - Multiple operations sharing one AbortController each get a child token
+        //   and are all cancelled when abort() is called.
+        let child = self.inner.token.child_token();
+        let op_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        OPERATION_TRIGGERS.insert(op_id, child.clone());
 
-        let token = CancellationToken::new();
-        OPERATION_TRIGGERS.insert(self.id, token.clone());
-        let id = self.id;
-        if let Some(timeout) = &self.timeout {
-            let timeout = *timeout;
-            let aborted = self.aborted.clone();
-            let _ = std::thread::spawn(move || {
-                std::thread::sleep(timeout);
-                abort(id);
-                aborted.store(true, Ordering::Relaxed);
-            });
+        if let Some(timeout) = self.inner.timeout {
+            if !self.inner.token.is_cancelled()
+                && !self.inner.timeout_started.swap(true, Ordering::AcqRel)
+            {
+                let parent = self.inner.token.clone();
+                let _ = std::thread::spawn(move || {
+                    std::thread::sleep(timeout);
+                    parent.cancel();
+                });
+            }
         }
 
         TripWire::new_with_on_drop(
-            Some(token),
+            Some(child),
             Box::new(move || {
-                OPERATION_TRIGGERS.remove(&id);
+                OPERATION_TRIGGERS.remove(&op_id);
             }),
         )
-    }
-}
-
-impl Drop for AbortController {
-    fn drop(&mut self) {
-        // Preserve the previous cancel-on-drop behavior: dropping the controller
-        // (e.g. when Python GCs it) cancels any still-running operation. A bare
-        // `CancellationToken` drop does not cancel, so cancel explicitly.
-        if let Some((_, token)) = OPERATION_TRIGGERS.remove(&self.id) {
-            token.cancel();
-        }
-    }
-}
-
-fn abort(id: u32) {
-    if let Some((_, token)) = OPERATION_TRIGGERS.remove(&id) {
-        token.cancel();
     }
 }
 
@@ -101,6 +102,8 @@ pub(crate) fn abort_all_active_operations() {
         .map(|entry| *entry.key())
         .collect();
     for id in ids {
-        abort(id);
+        if let Some((_, token)) = OPERATION_TRIGGERS.remove(&id) {
+            token.cancel();
+        }
     }
 }

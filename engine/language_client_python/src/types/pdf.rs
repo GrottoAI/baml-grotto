@@ -1,7 +1,9 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
+use crate::PyObject;
 use pyo3::{
     prelude::{pymethods, PyResult},
     types::{PyTuple, PyType},
-    Bound, PyAny, PyObject, Python,
+    Bound, PyAny, Python,
 };
 
 use super::media_repr::{self, UserFacingBamlMedia};

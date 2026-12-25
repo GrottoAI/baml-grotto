@@ -1,3 +1,4 @@
+# Modified by GrottoAI for baml-grotto (2026-12)
 from __future__ import annotations
 from typing import Optional, Type
 from .baml_py import get_version
@@ -33,16 +34,21 @@ class EnsureBamlPyImport:
 
     def _target_package_name(self) -> str:
         if __target_baml_py_version__ is None:
-            return "-U baml-py"
-        return f"baml-py=={__target_baml_py_version__}"
+            return "-U baml-grotto"
+        try:
+            base_ver = __target_baml_py_version__.split("+", 1)[0]
+            major, minor, _ = base_ver.split(".", maxsplit=2)
+            return f'"baml-grotto>={base_ver},<{major}.{int(minor) + 1}"'
+        except ValueError:
+            return f"baml-grotto=={__target_baml_py_version__}"
 
     def raise_if_incompatible_version(self, current_version: str):
         if not self._is_version_compatible(current_version, __baml_py_version__):
             self.raise_version_error(f"""
-baml-py is likely out of date.
+baml-grotto (baml_py) is likely out of date.
                                      
 Version of baml_client generator (see generators.baml): {current_version}
-Current version of baml-py: {__baml_py_version__}
+Current version of baml-grotto: {__baml_py_version__}
 """.strip())
 
     def raise_version_error(self, msg: str):
@@ -51,30 +57,28 @@ Current version of baml-py: {__baml_py_version__}
             raise ImportError(f"""
 {msg}
 
-Please upgrade baml-py to the latest version.
+Please upgrade baml-grotto to the latest version.
 
 $ pip install {self._target_package_name()}
 $ uv add {self._target_package_name()}
 
 If nothing else works, please ask for help:
 
-https://github.com/boundaryml/baml/issues
-https://boundaryml.com/discord
+https://github.com/GrottoAI/baml-grotto/issues
 
 """.strip()) from None
         else:
             raise ImportError(f"""
 {msg}
 
-Please set baml-py to version "{target_version}".
+Please install a baml-grotto version compatible with "{target_version}".
 
 $ pip install {self._target_package_name()}
 $ uv add {self._target_package_name()}
 
 If nothing else works, please ask for help:
 
-https://github.com/boundaryml/baml/issues
-https://boundaryml.com/discord
+https://github.com/GrottoAI/baml-grotto/issues
 """.strip()) from None
         
 

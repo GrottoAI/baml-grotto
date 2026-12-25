@@ -1,6 +1,8 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
+use crate::PyObject;
 use pyo3::{
     prelude::{pymethods, PyResult},
-    IntoPyObjectExt, PyObject, Python,
+    IntoPyObjectExt, Python,
 };
 
 use crate::{errors::BamlError, parse_py_type::parse_py_type};

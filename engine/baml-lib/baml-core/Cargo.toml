@@ -1,3 +1,4 @@
+# Modified by GrottoAI for baml-grotto (2026-12)
 [package]
 edition = "2021"
 name = "internal-baml-core"
@@ -37,7 +38,6 @@ internal-baml-prompt-parser = { path = "../prompt-parser" }
 baml-rpc.workspace = true
 minijinja.workspace = true
 minijinja-contrib.workspace = true
-rayon = "1.8.0"
 regex.workspace = true
 semver.workspace = true
 serde.workspace = true

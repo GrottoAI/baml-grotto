@@ -1,3 +1,4 @@
+// Modified by GrottoAI for baml-grotto (2026-12)
 // mod tests;
 
 #[cfg(feature = "internal")]
@@ -119,7 +120,32 @@ use crate::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-static TOKIO_SINGLETON: OnceLock<std::io::Result<Arc<tokio::runtime::Runtime>>> = OnceLock::new();
+static TOKIO_SINGLETON: OnceLock<std::io::Result<(u32, Arc<tokio::runtime::Runtime>)>> =
+    OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static ON_BAML_TOKIO_SINGLETON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Returns true when the current thread is executing on `BamlRuntime`'s process-global
+/// Tokio singleton (either on one of its worker threads or inside `block_on_baml_tokio`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_on_baml_tokio_singleton() -> bool {
+    ON_BAML_TOKIO_SINGLETON.with(|flag| flag.get())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn block_on_baml_tokio<F: std::future::Future>(
+    rt: &tokio::runtime::Runtime,
+    fut: F,
+) -> F::Output {
+    let prev = ON_BAML_TOKIO_SINGLETON.with(|flag| flag.replace(true));
+    let _reset = scopeguard::guard(prev, |prev| {
+        ON_BAML_TOKIO_SINGLETON.with(|flag| flag.set(prev));
+    });
+    rt.block_on(fut)
+}
 
 static INIT: std::sync::Once = std::sync::Once::new();
 
@@ -476,10 +502,36 @@ impl Drop for TripWire {
 
 impl BamlRuntime {
     #[cfg(not(target_arch = "wasm32"))]
-    fn get_tokio_singleton() -> Result<Arc<tokio::runtime::Runtime>> {
-        match TOKIO_SINGLETON.get_or_init(|| tokio::runtime::Runtime::new().map(Arc::new)) {
-            Ok(t) => Ok(t.clone()),
-            Err(e) => Err(e.into()),
+    fn tokio_singleton_entry() -> std::io::Result<&'static (u32, Arc<tokio::runtime::Runtime>)> {
+        TOKIO_SINGLETON
+            .get_or_init(|| {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .on_thread_start(|| {
+                        ON_BAML_TOKIO_SINGLETON.with(|flag| flag.set(true));
+                    })
+                    .build()?;
+                Ok((std::process::id(), Arc::new(rt)))
+            })
+            .as_ref()
+            .map_err(|e| std::io::Error::new(e.kind(), e.to_string()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn get_tokio_singleton() -> Result<Arc<tokio::runtime::Runtime>> {
+        Ok(Self::tokio_singleton_entry()?.1.clone())
+    }
+
+    /// Returns a `&'static` reference to the process Tokio singleton if it was
+    /// initialized in the current process (returning `Ok(None)` in a forked child
+    /// so callers do not attach to dead pre-fork worker threads).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn get_tokio_singleton_ref_for_current_pid() -> Result<Option<&'static tokio::runtime::Runtime>> {
+        let (pid, rt) = Self::tokio_singleton_entry()?;
+        if *pid == std::process::id() {
+            Ok(Some(rt.as_ref()))
+        } else {
+            Ok(None)
         }
     }
 
@@ -1330,7 +1382,7 @@ impl BamlRuntime {
             tags,
             cancel_tripwire,
         );
-        self.async_runtime.block_on(fut)
+        block_on_baml_tokio(&self.async_runtime, fut)
     }
 
     pub async fn call_function(
@@ -1609,7 +1661,7 @@ impl BamlRuntime {
             env_vars,
             stream,
         );
-        self.async_runtime.block_on(fut)
+        block_on_baml_tokio(&self.async_runtime, fut)
     }
 
     // TODO: Should this have an async version? Parse in a different thread and

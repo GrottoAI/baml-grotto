@@ -59,6 +59,9 @@ class CountingFakeOpenAI(BaseHTTPRequestHandler):
 
 class ReusableServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    # The default of 5 is less than the 8 connections that the threaded test opens at once. On a slow machine the
+    # kernel then drops one, and its retry comes after connect_timeout_ms.
+    request_queue_size = 128
 
 
 def start_fake_server():

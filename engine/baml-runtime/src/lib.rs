@@ -123,30 +123,6 @@ use crate::{
 static TOKIO_SINGLETON: OnceLock<std::io::Result<(u32, Arc<tokio::runtime::Runtime>)>> =
     OnceLock::new();
 
-#[cfg(not(target_arch = "wasm32"))]
-thread_local! {
-    static ON_BAML_TOKIO_SINGLETON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Returns true when the current thread is executing on `BamlRuntime`'s process-global
-/// Tokio singleton (either on one of its worker threads or inside `block_on_baml_tokio`).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn is_on_baml_tokio_singleton() -> bool {
-    ON_BAML_TOKIO_SINGLETON.with(|flag| flag.get())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn block_on_baml_tokio<F: std::future::Future>(
-    rt: &tokio::runtime::Runtime,
-    fut: F,
-) -> F::Output {
-    let prev = ON_BAML_TOKIO_SINGLETON.with(|flag| flag.replace(true));
-    let _reset = scopeguard::guard(prev, |prev| {
-        ON_BAML_TOKIO_SINGLETON.with(|flag| flag.set(prev));
-    });
-    rt.block_on(fut)
-}
-
 static INIT: std::sync::Once = std::sync::Once::new();
 
 // fn setup_crypto_provider() {
@@ -505,12 +481,7 @@ impl BamlRuntime {
     fn tokio_singleton_entry() -> std::io::Result<&'static (u32, Arc<tokio::runtime::Runtime>)> {
         TOKIO_SINGLETON
             .get_or_init(|| {
-                let rt = tokio::runtime::Builder::new_multi_thread()
-                    .enable_all()
-                    .on_thread_start(|| {
-                        ON_BAML_TOKIO_SINGLETON.with(|flag| flag.set(true));
-                    })
-                    .build()?;
+                let rt = tokio::runtime::Runtime::new()?;
                 Ok((std::process::id(), Arc::new(rt)))
             })
             .as_ref()
@@ -1382,7 +1353,7 @@ impl BamlRuntime {
             tags,
             cancel_tripwire,
         );
-        block_on_baml_tokio(&self.async_runtime, fut)
+        self.async_runtime.block_on(fut)
     }
 
     pub async fn call_function(
@@ -1661,7 +1632,7 @@ impl BamlRuntime {
             env_vars,
             stream,
         );
-        block_on_baml_tokio(&self.async_runtime, fut)
+        self.async_runtime.block_on(fut)
     }
 
     // TODO: Should this have an async version? Parse in a different thread and

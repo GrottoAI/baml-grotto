@@ -1,4 +1,3 @@
-// Modified by GrottoAI for baml-grotto (2026-12)
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
@@ -81,7 +80,7 @@ impl FunctionResultStream {
     {
         let rt = self.tokio_runtime.clone();
         let fut = self.run(on_tick, on_event, ctx, tb, cb, env_vars);
-        crate::block_on_baml_tokio(&rt, fut)
+        rt.block_on(fut)
     }
 
     pub async fn run<F, G>(

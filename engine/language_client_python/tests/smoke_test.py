@@ -101,7 +101,7 @@ function Ping(items: string[]) -> string {{
 
 async def test_version_and_cli() -> None:
     version = get_version()
-    assert version == "0.226.3+grotto.2", f"unexpected version: {version}"
+    assert version == "0.226.3+grotto.3", f"unexpected version: {version}"
     with EnsureBamlPyImport("0.226.3") as e:
         e.raise_if_incompatible_version("0.226.3")
 

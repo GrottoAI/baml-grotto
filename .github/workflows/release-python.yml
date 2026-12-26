@@ -4,12 +4,8 @@ on:
   push:
     tags:
       - "v*"
+  # A manual run only builds and tests the wheels. It never publishes.
   workflow_dispatch:
-    inputs:
-      publish_pypi:
-        description: "Publish built wheels to PyPI (requires pypi environment Trusted Publisher)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -19,10 +15,10 @@ jobs:
     name: Rust unit tests (baml-runtime)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
 
@@ -55,17 +51,17 @@ jobs:
             os: macos
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
 
-      - name: Verify tag matches pyproject.toml version
+      - name: Verify tag matches the versions in pyproject.toml and Cargo.toml
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           set -euo pipefail
@@ -73,6 +69,11 @@ jobs:
           PKG_VER=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('engine/language_client_python/pyproject.toml','rb'))['project']['version'])")
           if [ "$TAG_VER" != "$PKG_VER" ]; then
             echo "Tag version ($TAG_VER) != pyproject.toml version ($PKG_VER)"
+            exit 1
+          fi
+          CARGO_VER="${TAG_VER/.post/+grotto.}"
+          if ! grep -qxF "version = \"$CARGO_VER\"" engine/Cargo.toml; then
+            echo "engine/Cargo.toml does not have version $CARGO_VER"
             exit 1
           fi
 
@@ -85,8 +86,9 @@ jobs:
 
       - name: Build abi3 wheel (Linux)
         if: matrix.os == 'linux'
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -95,8 +97,9 @@ jobs:
 
       - name: Build cp314t free-threaded wheel (Linux)
         if: matrix.os == 'linux'
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -107,10 +110,10 @@ jobs:
         if: matrix.os == 'macos'
         working-directory: engine
         run: |
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             -i "$PY_ABI3"
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             --no-default-features --features bedrock \
             -i "$PY_314T"
@@ -129,7 +132,7 @@ jobs:
           EXPECT_FREE_THREADED=1 TOKIO_WORKER_THREADS=2 .venv-3.14t/bin/python engine/language_client_python/tests/smoke_test.py
 
       - name: Upload wheel artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheels-${{ matrix.name }}
           path: engine/language_client_python/dist/*.whl
@@ -138,9 +141,7 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: [build-wheels]
-    if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_pypi == true)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -150,7 +151,7 @@ jobs:
       contents: write
     steps:
       - name: Download all wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wheels-*
           path: dist
@@ -167,13 +168,12 @@ jobs:
           fi
 
       - name: Publish to PyPI via OIDC Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
           skip-existing: true
 
       - name: Attach wheels to GitHub Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -1,4 +1,3 @@
-// Modified by GrottoAI for baml-grotto (2026-12)
 //! Implementation of the async runtime using THIR interpreter.
 //!
 //! Unlike the VM-based runtime which requires an embedder loop for future scheduling,
@@ -523,21 +522,18 @@ impl BamlAsyncInterpreterRuntime {
         cancel_tripwire: Arc<TripWire>,
         watch_handler: Option<SharedWatchHandler>,
     ) -> (anyhow::Result<FunctionResult>, FunctionCallId) {
-        crate::block_on_baml_tokio(
-            &self.async_runtime,
-            self.call_function(
-                function_name,
-                params,
-                ctx,
-                tb,
-                cb,
-                collectors,
-                env_vars,
-                tags,
-                cancel_tripwire,
-                watch_handler,
-            ),
-        )
+        self.async_runtime.block_on(self.call_function(
+            function_name,
+            params,
+            ctx,
+            tb,
+            cb,
+            collectors,
+            env_vars,
+            tags,
+            cancel_tripwire,
+            watch_handler,
+        ))
     }
 
     pub fn stream_function(

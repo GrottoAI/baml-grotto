@@ -32,7 +32,7 @@ mod native {
         pub(super) max_dns_addrs: usize,
     }
 
-    static HTTP_CLIENT_CACHE: Lazy<DashMap<ClientCacheKey, reqwest::Client>> =
+    pub(super) static HTTP_CLIENT_CACHE: Lazy<DashMap<ClientCacheKey, reqwest::Client>> =
         Lazy::new(DashMap::new);
 
     fn env_u64(name: &str, default: u64) -> u64 {
@@ -194,14 +194,12 @@ mod native {
             max_dns_addrs: max_dns_addrs(),
         };
 
-        // Pooled clients bind idle Hyper connection drivers to the Tokio runtime
-        // that opens them. Only share the process-global cache for pooled clients
-        // when confirmed to be executing on BamlRuntime's singleton Tokio runtime.
-        // Callers on external Tokio runtimes or outside Tokio receive an uncached
-        // pooled client so idle drivers are never shared across executors.
-        // (Note: BamlRuntime.clients still caches resolved providers per runtime.)
-        let use_global_cache =
-            !key.enable_connection_pooling || crate::is_on_baml_tokio_singleton();
+        // Never share a pooled client, as upstream does. LLM clients on one pool share its
+        // connections, so one dead connection fails a call and its fallback. A pool also ties
+        // idle connections to the Tokio runtime that opened them. `BamlRuntime.clients` keeps
+        // each LLM client, so later calls still reuse its connections. A client that a
+        // `ClientRegistry` adds is new for each call, also upstream.
+        let use_global_cache = !key.enable_connection_pooling;
 
         if use_global_cache {
             if let Some(cached) = HTTP_CLIENT_CACHE.get(&key) {
@@ -384,9 +382,9 @@ mod tests {
     }
 
     #[test]
-    fn create_http_client_reuses_pool_on_baml_singleton_and_isolates_external_runtimes() {
+    fn pooled_clients_never_share_a_connection() {
         let singleton = crate::BamlRuntime::get_tokio_singleton().unwrap();
-        let (address, connection_count, server) = crate::block_on_baml_tokio(&singleton, async {
+        let (address, connection_count, server) = singleton.block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let connection_count = Arc::new(AtomicUsize::new(0));
@@ -407,38 +405,30 @@ mod tests {
             ..Default::default()
         };
 
-        // Repeated calls on BamlRuntime's Tokio singleton hit the cache and reuse pooled
-        // connections across separate `create_http_client` calls. Hyper returns idle HTTP/1
-        // sockets on a background task, so an individual request can race pool reinsertion
-        // on a busy multi-threaded runtime; verify observable reuse within a bounded loop
-        // instead of requiring every request to hit the first socket.
-        let mut singleton_reused = false;
-        crate::block_on_baml_tokio(&singleton, async {
-            for attempt in 0..32 {
-                let before = connection_count.load(Ordering::SeqCst);
-                let client = create_http_client(&cfg).unwrap();
+        // A main client and its fallback often have the same HttpConfig and host. On one shared
+        // pool, a dead connection fails the main client and then its fallback too. The pause lets
+        // Hyper put the idle connection back, so a shared pool would reuse it. The calls run on a
+        // worker thread of the singleton, as async calls from Python do.
+        let calls_cfg = cfg.clone();
+        let calls_count = Arc::clone(&connection_count);
+        let calls = singleton.spawn(async move {
+            for expected in 1..=3 {
+                let client = create_http_client(&calls_cfg).unwrap();
                 let response = client
                     .get(format!("http://{address}"))
                     .send()
                     .await
                     .unwrap();
                 assert_eq!(response.text().await.unwrap(), "ok");
-                let after = connection_count.load(Ordering::SeqCst);
-                if before > 0 && after == before {
-                    singleton_reused = true;
-                    break;
-                }
-                if attempt < 16 {
-                    tokio::task::yield_now().await;
-                } else {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                assert_eq!(calls_count.load(Ordering::SeqCst), expected);
             }
         });
-        assert!(
-            singleton_reused,
-            "repeated create_http_client() calls on BamlRuntime's singleton must reuse a pooled connection"
-        );
+        singleton.block_on(calls).unwrap();
+        // The count above also passes if the pool lost its idle connection, so check the cache too.
+        assert!(!super::native::HTTP_CLIENT_CACHE
+            .iter()
+            .any(|entry| entry.key().enable_connection_pooling));
 
         // Two separate current-thread runtimes must NOT share a pooled client (which would
         // stall runtime B on a Hyper driver parked on runtime A).

@@ -15,10 +15,10 @@ jobs:
     name: Rust unit tests (baml-runtime)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
 
@@ -50,13 +50,13 @@ jobs:
             os: macos
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
 
@@ -69,10 +69,11 @@ jobs:
 
       - name: Build abi3 wheel (Linux)
         if: matrix.os == 'linux'
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -81,10 +82,11 @@ jobs:
 
       - name: Build cp314t free-threaded wheel (Linux)
         if: matrix.os == 'linux'
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -97,10 +99,10 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: |
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             -i "$PY_ABI3"
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             --no-default-features --features bedrock \
             -i "$PY_314T"
@@ -124,7 +126,7 @@ jobs:
           EXPECT_FREE_THREADED=1 TOKIO_WORKER_THREADS=2 .venv-3.14t/bin/python engine/language_client_python/tests/smoke_test.py
 
       - name: Upload built wheels
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-wheels-${{ matrix.name }}
           path: engine/language_client_python/dist/*.whl

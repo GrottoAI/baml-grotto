@@ -1,5 +1,7 @@
 # Releasing the engine
 
+> **This is upstream's guide and does not work in this fork.** To release `baml-grotto`, see [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-release-grotto-maintainers).
+
 Engine releases are triggered by pushing a versioned `<version>-engine` source tag. The trigger tag must point to the exact tested `canary` commit intended for release.
 
 ## Prepare the release

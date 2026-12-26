@@ -61,7 +61,7 @@ jobs:
         with:
           workspaces: engine
 
-      - name: Verify tag matches pyproject.toml version
+      - name: Verify tag matches the versions in pyproject.toml and Cargo.toml
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           set -euo pipefail
@@ -69,6 +69,11 @@ jobs:
           PKG_VER=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('engine/language_client_python/pyproject.toml','rb'))['project']['version'])")
           if [ "$TAG_VER" != "$PKG_VER" ]; then
             echo "Tag version ($TAG_VER) != pyproject.toml version ($PKG_VER)"
+            exit 1
+          fi
+          CARGO_VER="${TAG_VER/.post/+grotto.}"
+          if ! grep -qxF "version = \"$CARGO_VER\"" engine/Cargo.toml; then
+            echo "engine/Cargo.toml does not have version $CARGO_VER"
             exit 1
           fi
 
@@ -83,6 +88,7 @@ jobs:
         if: matrix.os == 'linux'
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -93,6 +99,7 @@ jobs:
         if: matrix.os == 'linux'
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -103,10 +110,10 @@ jobs:
         if: matrix.os == 'macos'
         working-directory: engine
         run: |
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             -i "$PY_ABI3"
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             --no-default-features --features bedrock \
             -i "$PY_314T"

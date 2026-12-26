@@ -32,7 +32,7 @@ mod native {
         pub(super) max_dns_addrs: usize,
     }
 
-    static HTTP_CLIENT_CACHE: Lazy<DashMap<ClientCacheKey, reqwest::Client>> =
+    pub(super) static HTTP_CLIENT_CACHE: Lazy<DashMap<ClientCacheKey, reqwest::Client>> =
         Lazy::new(DashMap::new);
 
     fn env_u64(name: &str, default: u64) -> u64 {
@@ -197,7 +197,8 @@ mod native {
         // Never share a pooled client, as upstream does. LLM clients on one pool share its
         // connections, so one dead connection fails a call and its fallback. A pool also ties
         // idle connections to the Tokio runtime that opened them. `BamlRuntime.clients` keeps
-        // each LLM client, so later calls still reuse its connections.
+        // each LLM client, so later calls still reuse its connections. A client that a
+        // `ClientRegistry` adds is new for each call, also upstream.
         let use_global_cache = !key.enable_connection_pooling;
 
         if use_global_cache {
@@ -424,6 +425,10 @@ mod tests {
             }
         });
         singleton.block_on(calls).unwrap();
+        // The count above also passes if the pool lost its idle connection, so check the cache too.
+        assert!(!super::native::HTTP_CLIENT_CACHE
+            .iter()
+            .any(|entry| entry.key().enable_connection_pooling));
 
         // Two separate current-thread runtimes must NOT share a pooled client (which would
         // stall runtime B on a Hyper driver parked on runtime A).

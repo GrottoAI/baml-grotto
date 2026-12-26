@@ -1,5 +1,7 @@
 # Releasing BAML v0
 
+> **This is upstream's guide and does not work in this fork.** To release `baml-grotto`, see [CONTRIBUTING.md](./CONTRIBUTING.md#making-a-release-grotto-maintainers).
+
 This is the archive for BAML v0, a DSL to make getting structured outputs easy. Code and release workflows have been preserved here; release tags are duplicated here, while the monorepo [BoundaryML/baml](https://github.com/BoundaryML/baml) remains authoritative as the distribution channel for release artifacts (for example, the Go bridge is directly referenced by the monorepo).
 
 ## Table of Contents

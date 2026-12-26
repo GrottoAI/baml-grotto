@@ -73,6 +73,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -85,6 +86,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         with:
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
           command: build
           working-directory: engine
@@ -97,10 +99,10 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: |
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             -i "$PY_ABI3"
-          uvx maturin build --release --out language_client_python/dist \
+          uvx maturin@1.17.0 build --release --out language_client_python/dist \
             --manifest-path language_client_python/Cargo.toml \
             --no-default-features --features bedrock \
             -i "$PY_314T"
